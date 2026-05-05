@@ -1,0 +1,433 @@
+<!DOCTYPE html>
+<!-- 
+    ЛАБОРАТОРНАЯ РАБОТА №4 (индивидуальное задание)
+    Студент: Шевченко В.Е.
+    Группа: КП-23-11
+    Вариант: №164
+    
+    Тема: Контейнер безопасности для предотвращения распространения 
+          состояния «отказ в обслуживании» в облачной инфраструктуре
+-->
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Контейнер безопасности | Отказ в обслуживании | Шевченко В.Е.</title>
+    <!-- Подключение Bootstrap для стилизации -->
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.0.2/dist/css/bootstrap.min.css" rel="stylesheet">
+    <style>
+        /* Стиль для карточки физического узла в нормальном состоянии (зелёная полоска) */
+        .node-card {
+            border-left: 4px solid #28a745;
+            transition: all 0.3s;
+        }
+        
+        /* Стиль для отказавшего узла (красная полоска, розовый фон) */
+        .node-card.failed {
+            border-left-color: #dc3545;
+            background-color: #f8d7da;
+        }
+        
+        /* Стиль для предотказного состояния (жёлтая полоска) */
+        .node-card.warning {
+            border-left-color: #ffc107;
+            background-color: #fff3cd;
+        }
+        
+        /* Стиль для бейджей виртуальных машин */
+        .vm-badge {
+            display: inline-block;
+            background: #e9ecef;
+            padding: 5px 10px;
+            margin: 3px;
+            border-radius: 15px;
+            font-size: 12px;
+        }
+        
+        /* Стиль для ВМ в процессе миграции (жёлтый фон + анимация пульсации) */
+        .vm-badge.migrating {
+            background: #ffc107;
+            animation: pulse 1s infinite;
+        }
+        
+        /* Анимация пульсации для мигрирующих ВМ */
+        @keyframes pulse {
+            0% { opacity: 1; }
+            50% { opacity: 0.6; }
+            100% { opacity: 1; }
+        }
+        
+        /* Стиль для записей в журнале событий */
+        .log-entry {
+            font-family: monospace;
+            font-size: 12px;
+            border-bottom: 1px solid #ddd;
+            padding: 5px;
+        }
+        
+        /* Стиль для временной метки в журнале */
+        .time {
+            color: #6c757d;
+            font-size: 11px;
+        }
+    </style>
+</head>
+<body>
+<div class="container py-4">
+    <!-- ШАПКА СТРАНИЦЫ: заголовок с фамилией студента и индикатор протокола -->
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        <h1 class="h3">🛡️ Контейнер безопасности — Шевченко В.Е.</h1>
+        <span class="badge bg-secondary" id="protocolBadge">⚠️ Протокол: HTTP</span>
+    </div>
+
+    <!-- ОПИСАНИЕ КОМПОНЕНТА (ссылка на ТЗ из ЛР1) -->
+    <div class="alert alert-info">
+        <strong>📋 Компонент из ТЗ (вариант №164):</strong>
+        Контейнер для предотвращения распространения состояния «отказ в обслуживании»
+        в облачной инфраструктуре. Обнаружение, изоляция и восстановление компонентов.
+    </div>
+
+    <!-- БЛОК ФИЗИЧЕСКИХ УЗЛОВ (серверы) -->
+    <div class="card mb-4">
+        <div class="card-header bg-primary text-white">
+            🖥️ Физические узлы (серверы)
+        </div>
+        <div class="card-body">
+            <!-- Контейнер, куда будут добавлены карточки узлов -->
+            <div class="row" id="physicalNodes"></div>
+        </div>
+    </div>
+
+    <!-- БЛОК ВИРТУАЛЬНЫХ МАШИН -->
+    <div class="card mb-4">
+        <div class="card-header bg-info text-white">
+            💻 Виртуальные машины
+        </div>
+        <div class="card-body">
+            <!-- Контейнер для списка ВМ -->
+            <div id="vmList"></div>
+        </div>
+    </div>
+
+    <!-- БЛОК УПРАВЛЕНИЯ: кнопки для имитации сбоев и восстановления -->
+    <div class="card mb-4">
+        <div class="card-header bg-warning">
+            ⚙️ Управление и имитация отказов
+        </div>
+        <div class="card-body">
+            <button class="btn btn-danger" id="failNode1Btn">💥 Сбой на узле node-01</button>
+            <button class="btn btn-danger" id="failNode2Btn">💥 Сбой на узле node-02</button>
+            <button class="btn btn-success" id="recoverAllBtn">🔄 Восстановить все узлы</button>
+            <button class="btn btn-secondary" id="migrateTestBtn">🚚 Тестовая миграция ВМ</button>
+        </div>
+    </div>
+
+    <!-- БЛОК ЖУРНАЛА СОБЫТИЙ (аудит) -->
+    <div class="card">
+        <div class="card-header bg-dark text-white d-flex justify-content-between align-items-center">
+            <span>📜 Журнал событий (аудит)</span>
+            <button class="btn btn-sm btn-light" id="clearLogBtn">🗑️ Очистить</button>
+        </div>
+        <div class="card-body" style="max-height: 300px; overflow-y: auto;">
+            <div id="logContainer">
+                <div class="log-entry text-muted">Система готова. Мониторинг облачной инфраструктуры запущен.</div>
+            </div>
+        </div>
+    </div>
+
+    <hr class="mt-4">
+    <!-- Копирайт и информация об авторстве -->
+    <small class="text-muted">© Шевченко В.Е. — Контейнер безопасности от каскадных отказов (УБИ.164)</small>
+</div>
+
+<script>
+    // ============================================================
+    // ДАННЫЕ: описание физических узлов и их виртуальных машин
+    // ============================================================
+    // Структура:
+    //   node-01: { status, ip, cpu, ram, vms } 
+    //   status может быть 'ok' (работает) или 'failed' (отказал)
+    // Пользователь может изменять: количество узлов, IP, загрузку CPU/RAM, список ВМ
+    let nodes = {
+        'node-01': { status: 'ok', ip: '10.0.1.10', cpu: 45, ram: 60, vms: ['web-01', 'db-01'] },
+        'node-02': { status: 'ok', ip: '10.0.1.11', cpu: 30, ram: 45, vms: ['app-01', 'cache-01'] }
+    };
+
+    // Массив для отслеживания ВМ, находящихся в процессе миграции
+    let migratingVMs = [];
+
+    // Массив для хранения записей журнала событий
+    let logs = [];
+
+    // ============================================================
+    // ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ
+    // ============================================================
+
+    // Определение протокола (HTTP или HTTPS) для отображения в шапке
+    function detectProtocol() {
+        const protocol = window.location.protocol;
+        const badge = document.getElementById('protocolBadge');
+        if (protocol === 'https:') {
+            badge.innerHTML = '🔒 HTTPS (защищённый)';
+            badge.className = 'badge bg-success';
+        } else {
+            badge.innerHTML = '⚠️ HTTP (незащищённый)';
+            badge.className = 'badge bg-warning text-dark';
+        }
+    }
+
+    // Добавление новой записи в журнал событий
+    // message — текст события
+    // type — тип: 'info', 'error', 'warning', 'success' (влияет на цвет)
+    function addLog(message, type = 'info') {
+        const now = new Date();
+        const timeStr = now.toLocaleString();
+        logs.unshift({ time: timeStr, message: message, type: type });
+        updateLogDisplay();
+    }
+
+    // Обновление отображения журнала событий на странице
+    function updateLogDisplay() {
+        const container = document.getElementById('logContainer');
+        if (logs.length === 0) {
+            container.innerHTML = '<div class="log-entry text-muted">Система готова. Мониторинг запущен.</div>';
+            return;
+        }
+        let html = '';
+        for (let log of logs.slice(0, 50)) {
+            let color = '';
+            if (log.type === 'error') color = 'text-danger';      // красный
+            if (log.type === 'warning') color = 'text-warning';   // жёлтый
+            if (log.type === 'success') color = 'text-success';   // зелёный
+            html += `<div class="log-entry ${color}">
+                        <span class="time">[${log.time}]</span> ${log.message}
+                     </div>`;
+        }
+        container.innerHTML = html;
+    }
+
+    // Очистка журнала событий
+    function clearLogs() {
+        logs = [];
+        updateLogDisplay();
+        addLog('Журнал событий очищен', 'info');
+    }
+
+    // ============================================================
+    // ФУНКЦИЯ ИЗОЛЯЦИИ ОТКАЗАВШЕГО УЗЛА
+    // ============================================================
+    // При вызове:
+    // 1. Меняет статус узла на 'failed'
+    // 2. Добавляет запись в журнал
+    // 3. Запускает миграцию всех ВМ с этого узла
+    // 4. Обновляет отображение
+    // 5. Проверяет каскадный отказ
+    function isolateNode(nodeName) {
+        const node = nodes[nodeName];
+        if (!node) return;
+        
+        if (node.status === 'failed') {
+            addLog(`⚠️ Узел ${nodeName} уже изолирован.`, 'warning');
+            return;
+        }
+        
+        node.status = 'failed';
+        addLog(`🚫 УЗЕЛ ${nodeName} ИЗОЛИРОВАН! Причина: отказ оборудования/связи.`, 'error');
+        
+        // Запуск миграции всех ВМ с отказавшего узла
+        const vmsToMigrate = [...node.vms];
+        for (let vm of vmsToMigrate) {
+            migrateVM(vm, nodeName);
+        }
+        
+        updateNodeDisplay();
+        updateVMDisplay();
+        
+        // Проверка каскадного отказа (если отказало 2+ узла)
+        checkCascadingFailure();
+    }
+
+    // ============================================================
+    // ФУНКЦИЯ МИГРАЦИИ ВИРТУАЛЬНОЙ МАШИНЫ
+    // ============================================================
+    // 1. Находит здоровый узел для приёма ВМ
+    // 2. Добавляет ВМ в очередь миграции
+    // 3. Через 2 секунды (имитация времени переноса) перемещает ВМ
+    function migrateVM(vmName, fromNodeName) {
+        // Поиск здоровых узлов (статус 'ok')
+        const healthyNodes = Object.keys(nodes).filter(n => nodes[n].status === 'ok');
+        if (healthyNodes.length === 0) {
+            addLog(`❌ КРИТИЧЕСКАЯ ОШИБКА: Нет здоровых узлов для миграции ${vmName}!`, 'error');
+            return;
+        }
+        
+        const targetNode = healthyNodes[0];
+        migratingVMs.push(vmName);
+        updateVMDisplay();
+        
+        addLog(`🚚 МИГРАЦИЯ: ${vmName} с ${fromNodeName} → ${targetNode}`, 'warning');
+        
+        // Имитация времени, необходимого для миграции (2 секунды)
+        setTimeout(() => {
+            // Удаляем ВМ из старого узла
+            const fromNode = nodes[fromNodeName];
+            if (fromNode) {
+                const index = fromNode.vms.indexOf(vmName);
+                if (index !== -1) fromNode.vms.splice(index, 1);
+            }
+            
+            // Добавляем ВМ в новый узел
+            nodes[targetNode].vms.push(vmName);
+            
+            // Убираем ВМ из списка мигрирующих
+            const migrateIndex = migratingVMs.indexOf(vmName);
+            if (migrateIndex !== -1) migratingVMs.splice(migrateIndex, 1);
+            
+            addLog(`✅ МИГРАЦИЯ ЗАВЕРШЕНА: ${vmName} успешно перенесена на ${targetNode}`, 'success');
+            updateNodeDisplay();
+            updateVMDisplay();
+        }, 2000);  // 2000 миллисекунд = 2 секунды
+    }
+
+    // ============================================================
+    // ФУНКЦИЯ ПРОВЕРКИ КАСКАДНОГО ОТКАЗА
+    // ============================================================
+    // Если отказало 2 и более узлов — считается каскадным отказом
+    function checkCascadingFailure() {
+        const failedNodes = Object.keys(nodes).filter(n => nodes[n].status === 'failed');
+        if (failedNodes.length >= 2) {
+            addLog(`⚠️ ОБНАРУЖЕН КАСКАДНЫЙ ОТКАЗ! ${failedNodes.length} узлов недоступны. Задействованы резервные мощности.`, 'error');
+        } else if (failedNodes.length === 0) {
+            addLog(`✅ Все узлы работают штатно. Каскадный отказ не обнаружен.`, 'success');
+        }
+    }
+
+    // ============================================================
+    // ФУНКЦИЯ ВОССТАНОВЛЕНИЯ ВСЕХ УЗЛОВ
+    // ============================================================
+    // Переводит все узлы из состояния 'failed' в 'ok'
+    function recoverAllNodes() {
+        for (let nodeName in nodes) {
+            if (nodes[nodeName].status === 'failed') {
+                nodes[nodeName].status = 'ok';
+                addLog(`🔧 Узел ${nodeName} восстановлен. Система в норме.`, 'success');
+            }
+        }
+        updateNodeDisplay();
+        updateVMDisplay();
+        checkCascadingFailure();
+    }
+
+    // ============================================================
+    // ТЕСТОВАЯ МИГРАЦИЯ (без реального отказа)
+    // ============================================================
+    // Добавляет тестовую ВМ и запускает её миграцию
+    function testMigration() {
+        const sourceNode = 'node-01';
+        const targetNode = 'node-02';
+        const testVM = 'test-vm-01';
+        
+        if (nodes[sourceNode].vms.includes(testVM)) {
+            addLog(`⚠️ ${testVM} уже существует на ${sourceNode}`, 'warning');
+            return;
+        }
+        
+        nodes[sourceNode].vms.push(testVM);
+        updateNodeDisplay();
+        updateVMDisplay();
+        
+        migrateVM(testVM, sourceNode);
+    }
+
+    // ============================================================
+    // ФУНКЦИИ ОБНОВЛЕНИЯ ИНТЕРФЕЙСА
+    // ============================================================
+
+    // Обновление отображения физических узлов (карточек серверов)
+    function updateNodeDisplay() {
+        const container = document.getElementById('physicalNodes');
+        let html = '';
+        
+        for (let [name, node] of Object.entries(nodes)) {
+            const statusClass = node.status === 'ok' ? '' : (node.status === 'failed' ? 'failed' : 'warning');
+            const statusText = node.status === 'ok' ? '✅ РАБОТАЕТ' : (node.status === 'failed' ? '❌ ИЗОЛИРОВАН' : '⚠️ ПРЕДОТКАЗ');
+            const statusColor = node.status === 'ok' ? '#28a745' : (node.status === 'failed' ? '#dc3545' : '#ffc107');
+            
+            html += `
+                <div class="col-md-6 mb-3">
+                    <div class="card node-card ${statusClass}">
+                        <div class="card-body">
+                            <h5 class="card-title">${name}</h5>
+                            <p class="card-text">
+                                <strong>IP:</strong> ${node.ip}<br>
+                                <strong>CPU:</strong> ${node.cpu}% | <strong>RAM:</strong> ${node.ram}%<br>
+                                <strong>Статус:</strong> <span style="color: ${statusColor};">${statusText}</span><br>
+                                <strong>ВМ на узле:</strong> ${node.vms.join(', ') || 'нет'}
+                            </p>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+        container.innerHTML = html;
+    }
+
+    // Обновление отображения списка виртуальных машин
+    function updateVMDisplay() {
+        const container = document.getElementById('vmList');
+        let allVMs = [];
+        for (let [nodeName, node] of Object.entries(nodes)) {
+            for (let vm of node.vms) {
+                const isMigrating = migratingVMs.includes(vm);
+                allVMs.push({ name: vm, node: nodeName, migrating: isMigrating, nodeStatus: node.status });
+            }
+        }
+        
+        if (allVMs.length === 0) {
+            container.innerHTML = '<p class="text-muted">Нет запущенных виртуальных машин</p>';
+            return;
+        }
+        
+        let html = '<div class="row">';
+        for (let vm of allVMs) {
+            const statusColor = vm.nodeStatus === 'ok' ? '#28a745' : '#dc3545';
+            const migratingClass = vm.migrating ? 'migrating' : '';
+            html += `
+                <div class="col-md-3 mb-2">
+                    <div class="vm-badge ${migratingClass}" style="display: block; text-align: center;">
+                        💻 ${vm.name}<br>
+                        <small style="color: ${statusColor};">📍 ${vm.node}</small>
+                        ${vm.migrating ? '<br><span class="badge bg-warning">МИГРАЦИЯ...</span>' : ''}
+                    </div>
+                </div>
+            `;
+        }
+        html += '</div>';
+        container.innerHTML = html;
+    }
+
+    // ============================================================
+    // ИНИЦИАЛИЗАЦИЯ ПРИЛОЖЕНИЯ
+    // ============================================================
+    // 1. Определяет протокол (HTTP/HTTPS)
+    // 2. Отображает начальное состояние узлов и ВМ
+    // 3. Назначает обработчики нажатия на кнопки
+    function init() {
+        detectProtocol();
+        updateNodeDisplay();
+        updateVMDisplay();
+        addLog('Контейнер безопасности запущен. Мониторинг облачной инфраструктуры активен.', 'success');
+        
+        // Назначение обработчиков событий для кнопок
+        document.getElementById('failNode1Btn').addEventListener('click', () => isolateNode('node-01'));
+        document.getElementById('failNode2Btn').addEventListener('click', () => isolateNode('node-02'));
+        document.getElementById('recoverAllBtn').addEventListener('click', () => recoverAllNodes());
+        document.getElementById('migrateTestBtn').addEventListener('click', () => testMigration());
+        document.getElementById('clearLogBtn').addEventListener('click', () => clearLogs());
+    }
+
+    // Запуск приложения после полной загрузки страницы
+    init();
+</script>
+</body>
+</html>
